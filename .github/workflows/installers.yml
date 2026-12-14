@@ -17,13 +17,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-22.04
+          - runner: blacksmith-4vcpu-ubuntu-2404
             artifact: linux-x86_64
-          - runner: ubuntu-22.04-arm
+          - runner: blacksmith-4vcpu-ubuntu-2404-arm
             artifact: linux-arm64
-          - runner: windows-2025
+          - runner: blacksmith-4vcpu-windows-2025
             artifact: windows-x64
-          - runner: macos-15
+          - runner: blacksmith-6vcpu-macos-15
             artifact: macos-arm64
           - runner: macos-15-intel
             artifact: macos-x86_64
@@ -71,7 +71,7 @@ jobs:
     name: Publish GitHub Release
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: package
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     concurrency:
       group: publish-${{ github.ref }}
       cancel-in-progress: false
