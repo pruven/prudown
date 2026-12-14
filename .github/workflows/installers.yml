@@ -1,0 +1,116 @@
+name: Desktop installers and release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.artifact }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            artifact: linux-x86_64
+          - runner: ubuntu-22.04-arm
+            artifact: linux-arm64
+          - runner: windows-2025
+            artifact: windows-x64
+          - runner: macos-15
+            artifact: macos-arm64
+          - runner: macos-15-intel
+            artifact: macos-x86_64
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Update Rust
+        run: rustup update stable
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools libxkbcommon-dev libfontconfig1-dev libwayland-dev pkg-config zstd desktop-file-utils
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') {
+            throw 'Inno Setup checksum mismatch'
+          }
+          $setup = Start-Process $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Inno Setup installation failed ($($setup.ExitCode))" }
+      - name: Install bundling dependencies
+        run: python -m pip install -r packaging/requirements.txt
+      - name: Build and smoke-test installers
+        run: python packaging/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prudown-${{ matrix.artifact }}
+          path: |
+            dist/*.deb
+            dist/*.pkg.tar.zst
+            dist/*.exe
+            dist/*.dmg
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: prudown-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          shopt -s nullglob
+          installers=(release-assets/*.deb release-assets/*.pkg.tar.zst release-assets/*.exe release-assets/*.dmg)
+          if (( ${#installers[@]} == 0 )); then
+            echo "::error::No installer artifacts were downloaded"
+            exit 1
+          fi
+
+          if ! release=$(gh release view "$RELEASE_TAG" --json isDraft,assets); then
+            gh release create "$RELEASE_TAG" "${installers[@]}" --verify-tag --generate-notes
+            exit
+          fi
+
+          missing=()
+          for installer in "${installers[@]}"; do
+            if ! jq -e --arg name "${installer##*/}" 'any(.assets[]; .name == $name)' <<< "$release" > /dev/null; then
+              missing+=("$installer")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            gh release upload "$RELEASE_TAG" "${missing[@]}"
+          fi
+          if jq -e '.isDraft' <<< "$release" > /dev/null; then
+            gh release edit "$RELEASE_TAG" --draft=false
+          fi

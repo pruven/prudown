@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Prudown
+Comment=Rename new images and PDFs with on-device Mirage
+Exec=prudown
+Icon=io.prudown.Prudown
+Terminal=false
+Categories=Utility;FileTools;
+StartupNotify=true

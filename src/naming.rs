@@ -1,0 +1,277 @@
+use serde::Deserialize;
+use std::{
+    env, io,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub fn supported(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "pdf" | "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "tif" | "tiff"
+            )
+        })
+}
+
+pub fn stem(suggestion: &str) -> Option<String> {
+    let mut name = String::new();
+    let mut separator = false;
+    for character in suggestion.chars().flat_map(char::to_lowercase) {
+        if !character.is_alphanumeric() {
+            separator = true;
+            continue;
+        }
+        if name.len() + usize::from(separator) + character.len_utf8() > 80 {
+            break;
+        }
+        if separator && !name.is_empty() {
+            name.push('-');
+        }
+        name.push(character);
+        separator = false;
+    }
+    if name.is_empty() {
+        return None;
+    }
+    if matches!(
+        name.as_str(),
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "com¹"
+            | "com²"
+            | "com³"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+            | "lpt¹"
+            | "lpt²"
+            | "lpt³"
+    ) {
+        name.insert_str(0, "file-");
+    }
+    Some(name)
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Suggestion {
+    Name { name: String },
+    Error { error: String },
+}
+
+fn interpreters() -> Vec<PathBuf> {
+    if let Some(python) = env::var_os("PRUDOWN_PYTHON") {
+        return vec![python.into()];
+    }
+    let relative = if cfg!(windows) {
+        ".venv/Scripts/python.exe"
+    } else {
+        ".venv/bin/python"
+    };
+    let mut candidates = Vec::new();
+    if let Ok(executable) = env::current_exe()
+        && let Some(directory) = executable.parent()
+    {
+        candidates.push(directory.join(relative));
+        // Cargo's usual target/debug or target/release layout.
+        if let Some(target) = directory.parent()
+            && target.file_name().is_some_and(|name| name == "target")
+            && let Some(project) = target.parent()
+        {
+            candidates.push(project.join(relative));
+        }
+    }
+    let names = if cfg!(windows) {
+        ["python.exe", "py.exe"]
+    } else {
+        ["python3", "python"]
+    };
+    if let Some(path) = env::var_os("PATH") {
+        for directory in env::split_paths(&path).filter(|path| path.is_absolute()) {
+            candidates.extend(names.map(|name| directory.join(name)));
+        }
+    }
+    candidates.retain(|path| path.is_file());
+    candidates
+}
+
+fn bundled_worker(executable: &Path) -> Option<PathBuf> {
+    let directory = executable.parent()?;
+    let directory =
+        if cfg!(target_os = "macos") && directory.file_name().is_some_and(|name| name == "MacOS") {
+            directory.parent()?.join("Helpers")
+        } else {
+            directory.to_owned()
+        };
+    let filename = if cfg!(windows) {
+        "prudown-mirage.exe"
+    } else {
+        "prudown-mirage"
+    };
+    Some(directory.join("mirage-worker").join(filename))
+}
+
+fn commands() -> Vec<Command> {
+    if let Some(worker) = env::current_exe().ok().as_deref().and_then(bundled_worker)
+        && worker.parent().is_some_and(Path::is_dir)
+    {
+        return vec![Command::new(worker)];
+    }
+    interpreters()
+        .into_iter()
+        .map(|interpreter| {
+            let mut command = Command::new(interpreter);
+            command.args(["-I", "-c", include_str!("mirage.py")]);
+            command
+        })
+        .collect()
+}
+
+pub fn suggest(path: &Path) -> Result<Option<String>, String> {
+    // Use a temporary file for the small response so a subprocess can never block on a full pipe.
+    let response = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
+    let mut child = None;
+    for mut command in commands() {
+        command.arg(path);
+        command.stdin(Stdio::null()).stderr(Stdio::null());
+        command.stdout(response.reopen().map_err(|error| error.to_string())?);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+        match command.spawn() {
+            Ok(process) => {
+                child = Some(process);
+                break;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("Could not start the Mirage worker: {error}")),
+        }
+    }
+    let Some(mut child) = child else {
+        return Err("The Mirage worker could not be found. Reinstall Prudown or set up Python for a source build.".into());
+    };
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(100)),
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(match result {
+                    Err(error) => error.to_string(),
+                    _ => "Mirage timed out. If this is the first run, check your connection and retry.".into(),
+                });
+            }
+        }
+    };
+    if !status.success() {
+        return Err(format!("The Mirage process exited early ({status})."));
+    }
+    let text = std::fs::read_to_string(response.path()).map_err(|error| error.to_string())?;
+    match serde_json::from_str(&text) {
+        Ok(Suggestion::Name { name }) => Ok(stem(&name)),
+        Ok(Suggestion::Error { error }) => Err(error),
+        Err(error) => Err(format!("Could not read the Mirage response: {error}")),
+    }
+}
+
+pub fn rename_unique(source: &Path, stem: &str) -> io::Result<Option<PathBuf>> {
+    let extension = source.extension().unwrap_or_default().to_string_lossy();
+    for number in 1..=10_000 {
+        let file = if number == 1 {
+            format!("{stem}.{extension}")
+        } else {
+            format!("{stem}-{number}.{extension}")
+        };
+        if source
+            .file_name()
+            .is_some_and(|original| original.eq_ignore_ascii_case(&file))
+        {
+            return Ok(None);
+        }
+        let target = source.with_file_name(file);
+        match rename_no_replace(source, &target) {
+            Ok(()) => return Ok(Some(target)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "All filename suffixes are in use",
+    ))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn rename_no_replace(source: &Path, target: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE).map_err(Into::into)
+}
+
+#[cfg(windows)]
+pub fn rename_no_replace(source: &Path, target: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+
+    let source: Vec<u16> = source.as_os_str().encode_wide().chain([0]).collect();
+    let target: Vec<u16> = target.as_os_str().encode_wide().chain([0]).collect();
+    // Both strings are NUL-terminated. MoveFileW fails if the destination already exists.
+    if unsafe { MoveFileW(source.as_ptr(), target.as_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_text_cannot_escape_the_folder_or_create_reserved_names() {
+        assert_eq!(
+            stem("../Red Bicycle: front?"),
+            Some("red-bicycle-front".into())
+        );
+        assert_eq!(stem("CON"), Some("file-con".into()));
+        assert_eq!(stem(".. / ?"), None);
+        assert!(stem(&"é".repeat(100)).unwrap().len() <= 80);
+    }
+
+    #[test]
+    fn collisions_preserve_files_and_extension() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("camera.JPG");
+        let existing = folder.path().join("red-bicycle.JPG");
+        std::fs::write(&source, "new").unwrap();
+        std::fs::write(&existing, "existing").unwrap();
+        let target = rename_unique(&source, "red-bicycle").unwrap().unwrap();
+        assert_eq!(target.file_name().unwrap(), "red-bicycle-2.JPG");
+        assert_eq!(std::fs::read_to_string(existing).unwrap(), "existing");
+        assert_eq!(std::fs::read_to_string(target).unwrap(), "new");
+    }
+}

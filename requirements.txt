@@ -1,0 +1,2 @@
+cactus-compute==4.3.1
+pypdfium2>=5,<6
