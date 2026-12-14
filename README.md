@@ -11,7 +11,7 @@ The installers include Python, the Cactus engine, and the Mirage model. File nam
 | Omarchy or Arch Linux x86-64 | Install `prudown-…-x86_64.pkg.tar.zst` with `sudo pacman -U ./prudown-…-x86_64.pkg.tar.zst`. |
 | Debian or Ubuntu | Install the `.deb` for your architecture with `sudo apt install ./prudown_….deb`. |
 | Windows x64 | Run `Prudown-…-windows-x64.exe`. This installs Prudown for the current user. |
-| macOS | Open the Intel or Apple Silicon `.dmg` and drag Prudown to Applications. |
+| macOS (Apple Silicon) | Open the `.dmg` and drag Prudown to Applications. |
 
 On Omarchy, Prudown appears in the bar’s tray drawer. You can pin it from the tray’s management popup. Left-click to reopen Prudown or right-click for its menu. Selecting Prudown in the app launcher also reopens a running instance.
 
