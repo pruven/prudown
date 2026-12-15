@@ -285,7 +285,13 @@ def main():
     parser.add_argument("--format", choices=("all", "deb", "arch"), default="all")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     parser.add_argument("--binary", type=Path, help="Use a previously built native Prudown executable")
+    parser.add_argument("--check-tag", action="store_true", help="Validate the release tag and exit")
     arguments = parser.parse_args()
+    if arguments.check_tag:
+        tag = os.environ.get("GITHUB_REF_NAME")
+        if tag != f"v{VERSION}":
+            parser.error(f"Release tag {tag!r} must match Cargo.toml version v{VERSION}.")
+        return
     if SYSTEM not in {"Linux", "Darwin", "Windows"} or (arguments.format != "all" and SYSTEM != "Linux"):
         parser.error("Select a package format supported by this build host")
     env = os.environ.copy()

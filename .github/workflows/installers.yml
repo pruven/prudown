@@ -32,6 +32,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
+      - name: Check release version
+        if: github.ref_type == 'tag'
+        run: python packaging/build.py --check-tag
       - name: Update Rust
         run: rustup update stable
       - name: Install Linux packaging tools
