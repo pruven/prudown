@@ -9,6 +9,7 @@ import platform
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -150,6 +151,8 @@ def linux_glibc_min(directory):
 
 
 def root_owned(info):
+    if info.isfile() and not info.mode & stat.S_IROTH:
+        raise RuntimeError(f"Users cannot read this root-owned package file: {info.name}")
     info.uid = info.gid = 0
     info.uname = info.gname = "root"
     return info
@@ -165,6 +168,12 @@ def package_linux(binary, worker, work, output, selected):
     root = work / "linux"
     app = root / "usr/lib/prudown"
     copy_app(binary, worker, app)
+    bundled_worker = app / worker.name
+    # Cactus downloads can have owner-only permissions. Both Linux packages
+    # install these files as root, and the worker runs as the desktop user.
+    for asset in (bundled_worker / "assets").iterdir():
+        asset.chmod(0o644)
+    test_worker(bundled_worker, work)
     launcher = root / "usr/bin/prudown"
     launcher.parent.mkdir(parents=True)
     launcher.symlink_to("../lib/prudown/prudown")
@@ -294,7 +303,7 @@ def main():
         packages = work / "packages"
         packages.mkdir()
         worker = bundle_worker(work)
-        if SYSTEM != "Darwin":
+        if SYSTEM == "Windows":
             test_worker(worker, work)
         if SYSTEM == "Linux":
             package_linux(binary, worker, work, packages, arguments.format)
