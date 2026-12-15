@@ -480,6 +480,7 @@ fn activity_row(activity: &Activity, state: &State, palette: &Palette) -> El {
         Outcome::Skipped(reason) => (original, reason.clone(), "–", None),
         Outcome::Failed(reason) => {
             let retry = state.snapshot.settings.active
+                && naming::needs_name(&activity.source)
                 && activity.source.parent().is_some_and(|parent| {
                     state
                         .snapshot
