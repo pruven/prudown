@@ -121,7 +121,7 @@ fn bundled_worker(executable: &Path) -> Option<PathBuf> {
     let directory = executable.parent()?;
     let directory =
         if cfg!(target_os = "macos") && directory.file_name().is_some_and(|name| name == "MacOS") {
-            directory.parent()?.join("Helpers")
+            directory.parent()?.join("Resources")
         } else {
             directory.to_owned()
         };

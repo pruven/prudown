@@ -227,7 +227,10 @@ def package_macos(binary, worker, work, output):
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Resources").mkdir()
     shutil.copy2(binary, contents / "MacOS/prudown")
-    shutil.copytree(worker, contents / "Helpers/mirage-worker", symlinks=True)
+    # PyInstaller signs its executables and libraries during collection.
+    # Keep the mixed code and data tree together when sealing the app bundle.
+    bundled_worker = contents / "Resources/mirage-worker"
+    shutil.copytree(worker, bundled_worker, symlinks=True)
     icon(1024).save(contents / "Resources/Prudown.icns")
     (contents / "Info.plist").write_bytes(plistlib.dumps({
         "CFBundleName": "Prudown",
@@ -241,8 +244,9 @@ def package_macos(binary, worker, work, output):
         "LSMinimumSystemVersion": "12.0",
         "LSUIElement": True,
     }))
-    run("codesign", "--force", "--deep", "--sign", "-", app)
+    run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--deep", "--strict", app)
+    test_worker(bundled_worker, work)
     (stage / "Applications").symlink_to("/Applications", target_is_directory=True)
     run("hdiutil", "create", "-ov", "-srcfolder", stage, "-volname", "Prudown", "-format", "UDZO",
         output / f"Prudown-{VERSION}-macos-{ARCH}.dmg")
@@ -290,7 +294,8 @@ def main():
         packages = work / "packages"
         packages.mkdir()
         worker = bundle_worker(work)
-        test_worker(worker, work)
+        if SYSTEM != "Darwin":
+            test_worker(worker, work)
         if SYSTEM == "Linux":
             package_linux(binary, worker, work, packages, arguments.format)
         elif SYSTEM == "Darwin":
