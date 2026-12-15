@@ -680,28 +680,35 @@ mod tests {
     }
 
     #[test]
-    fn descriptive_arrivals_are_never_queued_for_inference() {
+    fn only_generic_and_scrambled_arrivals_are_queued_for_inference() {
         let (_temp, folder, mut watcher) = watcher();
         let now = Instant::now();
         watcher.rescan(now);
         let descriptive = folder.join("chapter1section2page3notes4.pdf");
-        let untitled = folder.join("Untitled (1).pdf");
-        let scrambled = folder.join("a8Z3k9M2p7Q4r6T1.jpg");
-        for path in [&descriptive, &untitled, &scrambled] {
+        let eligible = [
+            "Untitled (1).pdf",
+            "a8Z3k9M2p7Q4r6T1.jpg",
+            "image.jpg",
+            "image(1).jpg",
+            "asdafasdafa.jpg",
+        ]
+        .map(|name| folder.join(name));
+        for path in eligible.iter().chain([&descriptive]) {
             fs::write(path, "contents").unwrap();
         }
         let arrival = now + SCAN_INTERVAL;
         watcher.rescan(arrival);
         assert!(watcher.inventory_entry(&descriptive).is_none());
-        for path in [&untitled, &scrambled] {
+        for path in &eligible {
             assert_eq!(
                 watcher.inventory_entry(path).unwrap().pending_since,
                 Some(arrival)
             );
         }
         // With only a descriptive file left, a tick must not start the worker.
-        fs::remove_file(untitled).unwrap();
-        fs::remove_file(scrambled).unwrap();
+        for path in eligible {
+            fs::remove_file(path).unwrap();
+        }
         watcher.tick(arrival + SETTLE_TIME);
         assert!(watcher.job.is_none());
         assert!(watcher.state.settings.history.is_empty());

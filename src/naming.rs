@@ -69,12 +69,13 @@ pub fn needs_name(path: &Path) -> bool {
             return true;
         }
     }
-    // Hashes and UUIDs, including browser collision suffixes such as " (1)".
+    // Browsers may append a copy number with or without a space.
     let identifier = name
-        .rsplit_once(" (")
+        .rsplit_once('(')
         .and_then(|(base, suffix)| {
             let number = suffix.strip_suffix(')')?;
-            (!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())).then_some(base)
+            (!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| base.trim_end())
         })
         .unwrap_or(&name);
     let hex: String = identifier
@@ -82,6 +83,9 @@ pub fn needs_name(path: &Path) -> bool {
         .filter(|&character| character != '-')
         .collect();
     if hex.len() >= 16 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return true;
+    }
+    if looks_like_keyboard_mash(identifier.as_bytes()) {
         return true;
     }
     // Require frequent letter/digit transitions and short letter runs. Longer
@@ -105,6 +109,20 @@ pub fn needs_name(path: &Path) -> bool {
             .filter(|pair| pair[0].is_ascii_digit() != pair[1].is_ascii_digit())
             .count()
             >= 6
+}
+
+fn looks_like_keyboard_mash(name: &[u8]) -> bool {
+    // A repeated sequence confined to four neighboring keys is a stronger
+    // signal than an unfamiliar word or a name with few distinct letters.
+    name.len() >= 8
+        && [b"qwertyuiop".as_slice(), b"asdfghjkl", b"zxcvbnm"]
+            .iter()
+            .flat_map(|row| row.windows(4))
+            .any(|keys| name.iter().all(|key| keys.contains(key)))
+        && name
+            .windows(3)
+            .enumerate()
+            .any(|(index, sequence)| name[index + 3..].windows(3).any(|later| later == sequence))
 }
 
 pub fn stem(suggestion: &str) -> Option<String> {
@@ -346,7 +364,12 @@ mod tests {
             "Untitled.pdf",
             "Untitled document (2).PDF",
             "download (1).png",
+            "image.jpg",
+            "image(1).jpg",
             "image12.jpg",
+            "asdafasdafa.jpg",
+            "ASDAFASDAFA (2).JPG",
+            "qwerqwer(3).png",
             "IMG_313.png",
             "DSC_0042.JPG",
             "PXL_20261215_123456789.jpg",
@@ -373,6 +396,10 @@ mod tests {
             "part1item2code3name4.pdf",
             "cat1dog2fox3owl4.pdf",
             "architecture.pdf",
+            "cascades.jpg",
+            "cascades(1).jpg",
+            "asdf.jpg",
+            "asdfa reference.jpg",
             "ABC.pdf",
             "550e8400-e29b-41d4-a716-446655440000 (signed).pdf",
         ] {
