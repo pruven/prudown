@@ -84,8 +84,9 @@ pub fn needs_name(path: &Path) -> bool {
     if hex.len() >= 16 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return true;
     }
-    // Require frequent letter/digit transitions: ordinary titles with a date or
-    // version appended should not be mistaken for random download identifiers.
+    // Require frequent letter/digit transitions and short letter runs. Longer
+    // runs may be words, even when several numbers are embedded in the title.
+    // Leave those uncertain names alone rather than risk replacing a useful name.
     let bytes = identifier.as_bytes();
     let digits = bytes.iter().filter(|byte| byte.is_ascii_digit()).count();
     let letters = bytes
@@ -96,6 +97,9 @@ pub fn needs_name(path: &Path) -> bool {
         && digits >= 3
         && letters >= 5
         && bytes.iter().all(|byte| byte.is_ascii_alphanumeric())
+        && bytes
+            .split(|byte| byte.is_ascii_digit())
+            .all(|run| run.len() <= 2)
         && bytes
             .windows(2)
             .filter(|pair| pair[0].is_ascii_digit() != pair[1].is_ascii_digit())
@@ -365,6 +369,9 @@ mod tests {
             "2026-12-15-meeting-notes.pdf",
             "café menu.png",
             "RustProgramming2026.pdf",
+            "chapter1section2page3notes4.pdf",
+            "part1item2code3name4.pdf",
+            "cat1dog2fox3owl4.pdf",
             "architecture.pdf",
             "ABC.pdf",
             "550e8400-e29b-41d4-a716-446655440000 (signed).pdf",
