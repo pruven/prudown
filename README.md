@@ -1,6 +1,6 @@
 # Prudown
 
-Prudown is a native desktop app that renames new files in Downloads and any other folders you choose. The interface uses Rune. Cactus Mirage reads images and the first page of PDFs on your device. Prudown uses detected text, objects, or the scene to make a short filename.
+Prudown is a native desktop app that renames new files with generic or scrambled names in Downloads and any other folders you choose. The interface uses Rune. Cactus Mirage reads images and the first page of PDFs on your device. Prudown uses detected text, objects, or the scene to make a short filename.
 
 ## Install
 
@@ -56,7 +56,7 @@ An existing virtual environment can be used by setting `PRUDOWN_PYTHON` to its P
 2. Use **Activity** to pause or resume watching, see recent renames, or select **Undo** to restore a file's original name. Use **Settings** to change watched folders or launch at login.
 3. Drop or download a supported file directly into a watched folder. With a source build, the first eligible file can take longer while Cactus downloads and caches the Mirage model and runtime.
 
-Prudown supports JPEG, PNG, WebP, GIF, BMP, TIFF, and PDF. It checks files directly inside watched folders and waits for their size and modification time to settle. Existing files, subfolders, hidden files, symlinks, and unsupported formats are skipped. The original extension stays intact. If a name is taken, Prudown adds a numeric suffix.
+Prudown supports JPEG, PNG, WebP, GIF, BMP, TIFF, and PDF. It checks files directly inside watched folders and waits for their size and modification time to settle. Existing files, subfolders, hidden files, symlinks, and unsupported formats are skipped. Descriptive filenames are preserved. Only recognizable placeholders (such as `Untitled (1)` or `download`), numeric names, camera and screenshot numbers, hashes, UUIDs, and long mixed letter-and-number identifiers are eligible. The filename filter is conservative and may leave unfamiliar scrambled names unchanged. The original extension stays intact. If a name is taken, Prudown adds a numeric suffix.
 
 ## Tray and launch at login
 

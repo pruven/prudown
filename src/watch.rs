@@ -201,6 +201,7 @@ fn scan(
                 .and_then(|name| name.to_str())
                 .is_none_or(|name| name.starts_with('.'))
             || !naming::supported(&path)
+            || !naming::needs_name(&path)
         {
             continue;
         }
@@ -629,9 +630,9 @@ mod tests {
     fn new_files_settle_without_backfilling_or_processing_partial_downloads() {
         let (_temp, folder, mut watcher) = watcher();
         let now = Instant::now();
-        let old = folder.join("original.png");
-        let partial = folder.join("photo.png.crdownload");
-        let new = folder.join("photo.png");
+        let old = folder.join("untitled.png");
+        let partial = folder.join("IMG_123.png.crdownload");
+        let new = folder.join("IMG_123.png");
         fs::write(&old, "existing").unwrap();
         watcher.rescan(now);
         fs::write(&old, "updated existing file").unwrap();
@@ -660,6 +661,35 @@ mod tests {
             watcher.inventory_entry(&new).unwrap().pending_since,
             Some(changed)
         );
+    }
+
+    #[test]
+    fn descriptive_arrivals_are_never_queued_for_inference() {
+        let (_temp, folder, mut watcher) = watcher();
+        let now = Instant::now();
+        watcher.rescan(now);
+        let descriptive = folder.join("family-holiday.png");
+        let untitled = folder.join("Untitled (1).pdf");
+        let scrambled = folder.join("a8Z3k9M2p7Q4r6T1.jpg");
+        for path in [&descriptive, &untitled, &scrambled] {
+            fs::write(path, "contents").unwrap();
+        }
+        let arrival = now + SCAN_INTERVAL;
+        watcher.rescan(arrival);
+        assert!(watcher.inventory_entry(&descriptive).is_none());
+        for path in [&untitled, &scrambled] {
+            assert_eq!(
+                watcher.inventory_entry(path).unwrap().pending_since,
+                Some(arrival)
+            );
+        }
+        // With only a descriptive file left, a tick must not start the worker.
+        fs::remove_file(untitled).unwrap();
+        fs::remove_file(scrambled).unwrap();
+        watcher.tick(arrival + SETTLE_TIME);
+        assert!(watcher.job.is_none());
+        assert!(watcher.state.settings.history.is_empty());
+        assert_eq!(fs::read_to_string(descriptive).unwrap(), "contents");
     }
 
     #[test]
