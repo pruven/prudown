@@ -5,6 +5,7 @@ mod activation;
 mod naming;
 mod startup;
 mod tray;
+mod updater;
 mod watch;
 
 use rune::{
@@ -49,6 +50,25 @@ struct State {
     handle: Option<AppHandle<State>>,
     tray: Option<tray::Tray>,
     tray_available: bool,
+    updater: Option<(Sender<updater::Request>, Receiver<updater::Event>)>,
+    app_update: AppUpdate,
+}
+
+#[derive(Default)]
+struct AppUpdate {
+    release: Option<updater::Release>,
+    installer: Option<updater::Installer>,
+    phase: UpdatePhase,
+}
+
+#[derive(Default)]
+enum UpdatePhase {
+    #[default]
+    Idle,
+    Checking,
+    Current,
+    Downloading,
+    Failed(String),
 }
 
 impl Default for State {
@@ -67,6 +87,8 @@ impl Default for State {
             handle: None,
             tray: None,
             tray_available: false,
+            updater: None,
+            app_update: AppUpdate::default(),
         }
     }
 }
@@ -88,6 +110,25 @@ impl State {
             && self.snapshot.settings.setup_complete
             && !self.snapshot.settings.folders.is_empty()
     }
+
+    fn request_update(&mut self, request: updater::Request, phase: UpdatePhase) {
+        self.app_update.phase = if self
+            .updater
+            .as_ref()
+            .is_some_and(|(worker, _)| worker.send(request).is_ok())
+        {
+            phase
+        } else {
+            UpdatePhase::Failed("Restart Prudown to check for updates.".into())
+        };
+    }
+
+    fn automatic_updates(&self) -> bool {
+        self.ready
+            && !self.snapshot.blocked
+            && self.snapshot.settings.setup_complete
+            && self.snapshot.settings.automatic_updates
+    }
 }
 
 fn setup(state: &mut State, wake: Waker) {
@@ -108,6 +149,7 @@ fn setup(state: &mut State, wake: Waker) {
     let (publish, updates) = mpsc::channel();
     state.sender = Some(actions);
     state.updates = Some(updates);
+    state.updater = Some(updater::start(wake.clone()));
     thread::spawn(move || {
         watch::run(directory, inbox, |snapshot| {
             if publish.send(snapshot).is_ok() {
@@ -118,6 +160,64 @@ fn setup(state: &mut State, wake: Waker) {
 }
 
 fn poll(state: &mut State, _: f64, _: &mut Tx) -> bool {
+    let changed = poll_watcher(state);
+    let mut update_changed = false;
+    if let Some((_, events)) = &state.updater {
+        for event in events.try_iter() {
+            state.app_update.apply(event);
+            update_changed = true;
+        }
+    }
+    changed || update_changed
+}
+
+impl AppUpdate {
+    fn apply(&mut self, event: updater::Event) {
+        self.phase = match event {
+            updater::Event::Checking => UpdatePhase::Checking,
+            updater::Event::Checked(Ok(release)) => {
+                if self.release.as_ref().map(|release| &release.version)
+                    != release.as_ref().map(|release| &release.version)
+                {
+                    self.installer = None;
+                }
+                self.release = release;
+                if self.release.is_some() {
+                    UpdatePhase::Idle
+                } else {
+                    UpdatePhase::Current
+                }
+            }
+            updater::Event::Checked(Err(error)) => {
+                eprintln!("Prudown could not check for updates: {error}");
+                UpdatePhase::Failed("Could not check for updates. Try again in a moment.".into())
+            }
+            updater::Event::Downloaded(version, result) => {
+                if !self
+                    .release
+                    .as_ref()
+                    .is_some_and(|release| release.version == version)
+                {
+                    return;
+                }
+                match result {
+                    Ok(installer) => {
+                        self.installer = Some(installer);
+                        UpdatePhase::Idle
+                    }
+                    Err(error) => {
+                        eprintln!("Prudown could not download the update: {error}");
+                        UpdatePhase::Failed(
+                            "Could not download or verify the installer. Try again.".into(),
+                        )
+                    }
+                }
+            }
+        };
+    }
+}
+
+fn poll_watcher(state: &mut State) -> bool {
     let Some(snapshot) = state
         .updates
         .as_ref()
@@ -127,8 +227,15 @@ fn poll(state: &mut State, _: f64, _: &mut Tx) -> bool {
     };
     let first = !state.ready;
     let before = (state.snapshot.settings.active, state.can_watch());
+    let automatic_before = state.automatic_updates();
     state.snapshot = snapshot;
     state.ready = true;
+    let automatic = state.automatic_updates();
+    if automatic_before != automatic
+        && let Some((worker, _)) = &state.updater
+    {
+        let _ = worker.send(updater::Request::SetAutomatic(automatic));
+    }
     if first {
         state.setup_startup = state.snapshot.startup_enabled;
         if !state.snapshot.blocked {
@@ -771,6 +878,122 @@ fn wizard(state: &State, palette: &Palette) -> El {
     ))
 }
 
+fn update_card(state: &State, palette: &Palette) -> El {
+    let update = &state.app_update;
+    let busy = matches!(
+        update.phase,
+        UpdatePhase::Checking | UpdatePhase::Downloading
+    );
+    let enabled = state.updater.is_some();
+    let (status, ink) = match &update.phase {
+        UpdatePhase::Checking => ("Checking for updates…".into(), palette.muted),
+        UpdatePhase::Downloading => (
+            "Downloading and verifying the installer…".into(),
+            palette.muted,
+        ),
+        UpdatePhase::Failed(error) => (error.clone(), palette.warning),
+        UpdatePhase::Current => ("Prudown is up to date.".into(), palette.muted),
+        UpdatePhase::Idle => match &update.release {
+            Some(release) => (
+                format!("Prudown {} is available.", release.version),
+                palette.accent_text,
+            ),
+            None => (String::new(), palette.muted),
+        },
+    };
+    let mut section = card(palette).key("updates").child(
+        col()
+            .gap(4.0)
+            .padding(14.0)
+            .child(label("Updates", 16.0, 650.0, palette.ink).role("heading"))
+            .child(label(
+                concat!("Installed version ", env!("CARGO_PKG_VERSION")),
+                12.0,
+                440.0,
+                palette.muted,
+            ))
+            .children((!status.is_empty()).then(|| label(status, 13.0, 500.0, ink).wrap())),
+    );
+    if let Some(installer) = &update.installer {
+        section = section.child(
+            label(installer.instructions(), 13.0, 440.0, palette.muted)
+                .px(14.0)
+                .pb(10.0)
+                .wrap(),
+        );
+    }
+    let mut actions = row().gap(8.0).px(14.0).pb(14.0).child(
+        button(
+            "update-check",
+            "Check now",
+            palette,
+            false,
+            enabled && !busy,
+        )
+        .on_press(|state: &mut State| {
+            state.request_update(updater::Request::Check, UpdatePhase::Checking)
+        }),
+    );
+    if let Some(installer) = &update.installer {
+        actions = actions.child(
+            button("update-install", installer.action(), palette, true, !busy).on_press_tx(
+                |state: &mut State, tx| {
+                    if let Some(installer) = &state.app_update.installer {
+                        match installer.open() {
+                            Ok(true) => tx.quit(),
+                            Ok(false) => state.app_update.phase = UpdatePhase::Idle,
+                            Err(error) => {
+                                state.app_update.phase = UpdatePhase::Failed(format!(
+                                    "Could not open the installer. {error}"
+                                ))
+                            }
+                        }
+                    }
+                },
+            ),
+        );
+    } else if let Some(release) = &update.release {
+        let (caption, asset) = match &release.asset {
+            Some(asset) => ("Download update", Some(asset.clone())),
+            None => ("View release", None),
+        };
+        let version = release.version.clone();
+        let url = release.url.clone();
+        actions = actions.child(
+            button("update-download", caption, palette, true, !busy).on_press_tx(
+                move |state: &mut State, tx| {
+                    if let Some(asset) = &asset {
+                        state.request_update(
+                            updater::Request::Download(version.clone(), asset.clone()),
+                            UpdatePhase::Downloading,
+                        );
+                    } else if let Err(error) = tx.open_url(&url) {
+                        state.app_update.phase = UpdatePhase::Failed(format!(
+                            "Could not open the release page. {error}"
+                        ));
+                    }
+                },
+            ),
+        );
+    }
+    section.child(actions).child(
+        option(
+            "update-automatic",
+            "Check for updates automatically",
+            "Check GitHub for new releases while Prudown is running.",
+            state.snapshot.settings.automatic_updates,
+            enabled,
+            palette,
+        )
+        .border_sides([1.0, 0.0, 0.0, 0.0], palette.border)
+        .on_press(|state: &mut State| {
+            state.send(Action::SetAutomaticUpdates(
+                !state.snapshot.settings.automatic_updates,
+            ))
+        }),
+    )
+}
+
 fn settings(state: &State, palette: &Palette) -> El {
     let mut startup_card = card(palette).child(
         option(
@@ -812,6 +1035,7 @@ fn settings(state: &State, palette: &Palette) -> El {
             palette,
         ))
         .children(notices(state, palette))
+        .child(update_card(state, palette))
         .child(startup_card)
         .child(folder_card(state, palette))
         .child(
@@ -896,6 +1120,22 @@ fn view(state: &State, _: &mut Cx<State>) -> El {
                 ))
                 .child(status(state, &palette))
                 .children(notices(state, &palette))
+                .children(state.app_update.release.as_ref().map(|release| {
+                    let title = format!("Prudown {} is available", release.version);
+                    row()
+                        .gap(12.0)
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            label(title, 14.0, 600.0, palette.accent_text)
+                                .shrink()
+                                .wrap(),
+                        )
+                        .child(
+                            button("activity-update", "View update", &palette, false, true)
+                                .on_press(|state: &mut State| state.page = Page::Settings),
+                        )
+                }))
                 .child(activity_card(state, &palette)),
         )
     };
@@ -1026,5 +1266,34 @@ mod tests {
         click(&mut runtime, "nav-settings");
         click(&mut runtime, "settings-startup");
         assert!(matches!(actions.try_recv(), Ok(Action::SetStartup(false))));
+    }
+
+    #[test]
+    fn settings_can_request_a_check_and_disable_automatic_checks() {
+        let (sender, actions) = mpsc::channel();
+        let (worker, requests) = mpsc::channel();
+        let (_publish, events) = mpsc::channel();
+        let mut state = State {
+            ready: true,
+            page: Page::Settings,
+            sender: Some(sender),
+            updater: Some((worker, events)),
+            ..State::default()
+        };
+        state.snapshot.settings.setup_complete = true;
+        let mut runtime =
+            rune::Runtime::new(state, view, (640.0, 530.0), rune::Env::new(true, 1.0));
+
+        click(&mut runtime, "update-check");
+        assert!(matches!(requests.try_recv(), Ok(updater::Request::Check)));
+        assert!(matches!(
+            runtime.state.app_update.phase,
+            UpdatePhase::Checking
+        ));
+        click(&mut runtime, "update-automatic");
+        assert!(matches!(
+            actions.try_recv(),
+            Ok(Action::SetAutomaticUpdates(false))
+        ));
     }
 }

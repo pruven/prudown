@@ -17,7 +17,7 @@ On Omarchy, Prudown appears in the bar’s tray drawer. You can pin it from the 
 
 ### Build installers
 
-Pushing a tag that matches `v*` starts the [installer workflow](.github/workflows/installers.yml). After every platform build succeeds, the workflow publishes the installers together on the GitHub Release for that tag. New releases get generated release notes. Manual runs upload the installers as workflow artifacts for testing. Windows installers are unsigned and macOS builds are ad-hoc signed without notarization.
+Pushing a tag that matches `v*` starts the [installer workflow](.github/workflows/installers.yml). The tag must match the version in `Cargo.toml`, such as `v0.2.0` for version `0.2.0`. After every platform build succeeds, the workflow publishes the installers together on the GitHub Release for that tag. New releases get generated release notes. Manual runs upload the installers as workflow artifacts for testing. Windows installers are unsigned and macOS builds are ad-hoc signed without notarization.
 
 To build on a native host, install the source-build tools below and use Python 3.11 or later:
 
@@ -64,4 +64,14 @@ Closing the window keeps Prudown running in the system tray or macOS menu bar. T
 
 **Launch at login** is off by default. When enabled, Prudown starts in the background after you sign in. It still respects whether watching was paused. If you move the executable, toggle launch at login off and back on from the new location.
 
-Run `cargo test --locked` for the watcher, startup registration, and wizard tests.
+## Updates
+
+Prudown checks GitHub on startup after setup and once a day while it runs, including in the tray. In **Settings → Updates**, you can turn off background checks or select **Check now**. When a newer stable release is available, select **Download update**. Prudown verifies the installer's SHA-256 checksum before offering to open it.
+
+- **Windows**. Select **Run installer** to start setup and close Prudown.
+- **macOS**. Select **Open disk image**, quit Prudown, then replace it in Applications.
+- **Linux**. Select **Open download folder**. Quit Prudown and install the package with your package manager. From that folder, use `sudo pacman -U ./prudown-update.pkg.tar.zst` on Arch or `sudo apt install ./prudown-update.deb` on Debian or Ubuntu.
+
+When there is no verified installer for the current installation, Settings links to the GitHub release.
+
+Run `cargo test --locked` for the watcher, startup registration, wizard, and updater tests.

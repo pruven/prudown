@@ -85,6 +85,8 @@ pub struct Activity {
 pub struct Settings {
     #[serde(default = "existing_setup")]
     pub setup_complete: bool,
+    #[serde(default = "automatic_updates_default")]
+    pub automatic_updates: bool,
     pub active: bool,
     pub folders: Vec<PathBuf>,
     pub history: Vec<Activity>,
@@ -95,10 +97,15 @@ fn existing_setup() -> bool {
     true
 }
 
+fn automatic_updates_default() -> bool {
+    true
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             setup_complete: false,
+            automatic_updates: automatic_updates_default(),
             active: false,
             folders: dirs::download_dir()
                 .and_then(|path| path.canonicalize().ok())
@@ -126,6 +133,7 @@ pub struct Snapshot {
 pub enum Action {
     Active(bool),
     SetStartup(bool),
+    SetAutomaticUpdates(bool),
     FinishSetup { active: bool, startup: bool },
     Add(PathBuf),
     Remove(PathBuf),
@@ -293,6 +301,9 @@ impl Watcher {
         let result = match action {
             Action::Active(active) => self.set_active(active),
             Action::SetStartup(enabled) => self.set_startup(enabled),
+            Action::SetAutomaticUpdates(enabled) => {
+                self.update_settings(|settings| settings.automatic_updates = enabled)
+            }
             Action::FinishSetup { active, startup } => self.finish_setup(active, startup),
             Action::Add(path) => self.add_folder(path),
             Action::Remove(path) => self
