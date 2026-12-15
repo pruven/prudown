@@ -554,6 +554,11 @@ impl Watcher {
         let path = activity.source.clone();
         let stamp = activity.stamp;
         verify_file(&path, stamp)?;
+        if !naming::needs_name(&path) {
+            return Err(io::Error::other(
+                "This file no longer matches the renaming filter; its name will be preserved.",
+            ));
+        }
         let entry = self
             .inventory_entry(&path)
             .ok_or_else(|| io::Error::other("Add this file's folder before retrying."))?;
@@ -668,7 +673,7 @@ mod tests {
         let (_temp, folder, mut watcher) = watcher();
         let now = Instant::now();
         watcher.rescan(now);
-        let descriptive = folder.join("family-holiday.png");
+        let descriptive = folder.join("chapter1section2page3notes4.pdf");
         let untitled = folder.join("Untitled (1).pdf");
         let scrambled = folder.join("a8Z3k9M2p7Q4r6T1.jpg");
         for path in [&descriptive, &untitled, &scrambled] {
@@ -732,6 +737,34 @@ mod tests {
             watcher.storage.load().unwrap().history[0].outcome,
             Outcome::Restored
         );
+    }
+
+    #[test]
+    fn retry_explains_when_an_older_failure_no_longer_matches_the_filter() {
+        let (_temp, folder, mut watcher) = watcher();
+        let path = folder.join("chapter1section2page3notes4.pdf");
+        fs::write(&path, "document").unwrap();
+        let activity = Activity {
+            id: 1,
+            source: path.clone(),
+            stamp: Stamp::read(&path).unwrap(),
+            outcome: Outcome::Failed("Previous inference failed".into()),
+        };
+        // Model a failure saved before the stricter filename filter was added.
+        watcher
+            .update_settings(|settings| settings.history.push(activity))
+            .unwrap();
+        let mut watcher = Watcher::new(watcher.storage).unwrap();
+        watcher.rescan(Instant::now());
+
+        let error = watcher.retry(1).unwrap_err().to_string();
+        assert!(
+            error.contains("no longer matches the renaming filter"),
+            "{error}"
+        );
+        assert!(watcher.inventory_entry(&path).is_none());
+        assert!(watcher.job.is_none());
+        assert_eq!(fs::read_to_string(path).unwrap(), "document");
     }
 
     #[test]

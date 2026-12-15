@@ -319,7 +319,7 @@ fn status(state: &State, palette: &Palette) -> El {
     } else {
         (
             "Watching is paused",
-            "Start watching to rename files with generic or scrambled names.",
+            "Start watching to rename new images and PDFs with generic or scrambled names.",
         )
     };
     let enabled = state.can_watch();
@@ -733,7 +733,7 @@ fn wizard(state: &State, palette: &Palette) -> El {
                     option(
                         "wizard-watch",
                         "Start watching now",
-                        "Rename new files with generic or scrambled names.",
+                        "Rename new images and PDFs with generic or scrambled names.",
                         can_start && state.setup_watch,
                         can_start,
                         palette,
