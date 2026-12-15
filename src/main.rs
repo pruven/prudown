@@ -314,12 +314,12 @@ fn status(state: &State, palette: &Palette) -> El {
     } else if active {
         (
             "Watching for files",
-            "New images and PDFs will be renamed automatically.",
+            "New images and PDFs with generic or scrambled names will be renamed.",
         )
     } else {
         (
             "Watching is paused",
-            "Start watching to rename new images and PDFs.",
+            "Start watching to rename files with generic or scrambled names.",
         )
     };
     let enabled = state.can_watch();
@@ -702,7 +702,7 @@ fn wizard(state: &State, palette: &Palette) -> El {
         .child(if folders {
             heading(
                 "Choose watched folders",
-                "Prudown renames new images and PDFs in these folders using Mirage.",
+                "Prudown names new images and PDFs with generic or scrambled filenames.",
                 palette,
             )
         } else {
@@ -733,7 +733,7 @@ fn wizard(state: &State, palette: &Palette) -> El {
                     option(
                         "wizard-watch",
                         "Start watching now",
-                        "Automatically rename new arrivals in your selected folders.",
+                        "Rename new files with generic or scrambled names.",
                         can_start && state.setup_watch,
                         can_start,
                         palette,
